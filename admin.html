@@ -28,7 +28,7 @@
 <body>
 <div class="adm">
   <h1>Administration des élèves</h1>
-  <p class="muted">Créer les comptes (ID + mot de passe + niveau), suivre la progression, corriger le vocabulaire.</p>
+  <p class="muted">Les élèves peuvent s'inscrire eux-mêmes (nom + mot de passe) : ils reçoivent un essai d'une journée. Ici vous voyez leurs accès, vous prolongez après paiement (+1 / +3 / +6 mois), et vous pouvez aussi créer des comptes vous-même.</p>
 
   <div class="box" id="lock">
     <form id="f-key" class="row">
@@ -61,9 +61,9 @@
     <div class="box">
       <div class="row" style="justify-content:space-between;align-items:center">
         <h2 style="font-size:20px">Élèves <span id="count" class="muted"></span></h2>
-        <div class="row"><input id="filter" placeholder="Filtrer…" style="padding:8px 10px;border:2px solid var(--line);border-radius:10px"><button class="btn btn-soft btn-sm" id="reload">Actualiser</button><button class="btn btn-soft btn-sm" id="csv">Exporter CSV</button></div>
+        <div class="row"><select id="kind" style="padding:8px 10px;border:2px solid var(--line);border-radius:10px"><option value="">Tous</option><option value="trial">Essais en cours</option><option value="trialx">Essais terminés</option><option value="paid">Payés actifs</option><option value="exp">Payés expirés</option></select><input id="filter" placeholder="Filtrer…" style="padding:8px 10px;border:2px solid var(--line);border-radius:10px"><button class="btn btn-soft btn-sm" id="reload">Actualiser</button><button class="btn btn-soft btn-sm" id="csv">Exporter CSV</button></div>
       </div>
-      <div class="scroll"><table><thead><tr><th>ID</th><th>Nom</th><th>Niv.</th><th>Progression</th><th>Leçon en cours</th><th>Moy. quiz</th><th>Dernière activité</th><th>Accès</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+      <div class="scroll"><table><thead><tr><th>ID</th><th>Nom</th><th>Mot de passe</th><th>Niv.</th><th>Accès <span class="muted">(heure Mada)</span></th><th>Prolonger</th><th>Progression</th><th>Leçon en cours</th><th>Moy. quiz</th><th>Activité</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
     </div>
 
     <div class="box">
@@ -96,19 +96,30 @@
   async function load(){
     const d=await api('admin/students'); DATA=d.students; render();
   }
+  function kindOf(s){return s.trial?(s.expired?'trialx':'trial'):(s.expired?'exp':'paid')}
   function render(){
-    const q=$('#filter').value.trim().toLowerCase();
-    const list=DATA.filter(s=>!q||(s.id+' '+s.name+' '+s.level).toLowerCase().includes(q));
-    $('#count').textContent='('+list.length+')';
+    const q=$('#filter').value.trim().toLowerCase(), k=$('#kind').value;
+    const list=DATA.filter(s=>(!q||(s.id+' '+s.name+' '+s.level).toLowerCase().includes(q))&&(!k||kindOf(s)===k));
+    const c={trial:0,trialx:0,paid:0,exp:0};DATA.forEach(s=>c[kindOf(s)]++);
+    $('#count').textContent='('+list.length+') · essais en cours '+c.trial+' · essais terminés '+c.trialx+' · payés actifs '+c.paid;
     const today=new Date().toISOString().slice(0,10);
     $('#rows').innerHTML=list.map(s=>{
       const pct=Math.round(s.done/s.total*100);
       const days=s.lastDay?Math.round((new Date(today)-new Date(s.lastDay))/864e5):null;
-      const act=s.lastDay?(days===0?'aujourd\'hui':days+' j')+'':'jamais';
+      const act=s.lastDay?(days===0?'aujourd\'hui':days+' j'):'jamais';
       const actCls=days==null||days>7?'warn':days>3?'mid':'';
-      const acc=s.disabled?'<span class="pill warn">bloqué</span>':s.expires&&s.expires<today?'<span class="pill warn">expiré</span>':s.expires?'jusqu\'au '+s.expires:'illimité';
-      return '<tr><td><b>'+esc(s.id)+'</b></td><td>'+esc(s.name)+'</td><td>'+s.level+'</td><td>'+s.done+'/'+s.total+' ('+pct+'%)<br><span class="muted">🔥 '+s.streak+' · ⭐ '+s.xp+'</span></td><td>'+esc(s.current||'—')+'</td><td>'+(s.avgScore==null?'—':s.avgScore+' %')+'</td><td><span class="pill '+actCls+'">'+act+'</span></td><td>'+acc+'</td><td class="acts"><button class="btn btn-soft btn-sm" data-edit="'+esc(s.id)+'">Modifier</button><button class="btn btn-ghost btn-sm" data-reset="'+esc(s.id)+'">Remettre à zéro</button><button class="btn btn-ghost btn-sm" data-del="'+esc(s.id)+'">Supprimer</button></td></tr>';
-    }).join('')||'<tr><td colspan="9" class="muted">Aucun élève pour l\'instant : ajoutez-en un ci-dessus.</td></tr>';
+      const kind=kindOf(s);
+      const acc=s.disabled?'<span class="pill warn">bloqué</span>':
+        kind==='trial'?'<span class="pill mid">essai</span><br><span class="muted">jusqu\'au '+esc(s.untilText)+'</span>':
+        kind==='trialx'?'<span class="pill warn">essai terminé</span><br><span class="muted">'+esc(s.untilText)+'</span>':
+        kind==='exp'?'<span class="pill warn">expiré</span><br><span class="muted">'+esc(s.untilText)+'</span>':
+        s.untilText?'<span class="pill">payé</span><br><span class="muted">jusqu\'au '+esc(s.untilText.slice(0,10))+'</span>':'<span class="pill">illimité</span>';
+      const pw=s.password?'<code style="font-size:14px">'+esc(s.password)+'</code>':'<span class="muted" title="Compte créé avant cette version : redéfinissez le mot de passe pour le voir">—</span>';
+      return '<tr><td><b>'+esc(s.id)+'</b>'+(s.source==='self'?'<br><span class="muted">auto-inscrit</span>':'')+'</td><td>'+esc(s.name)+'<br><span class="muted">'+(s.created?esc(s.created.slice(0,10)):'')+'</span></td><td>'+pw+'</td><td>'+s.level+'</td><td>'+acc+'</td>'+
+        '<td class="acts" style="white-space:nowrap"><button class="btn btn-soft btn-sm" data-ext="'+esc(s.id)+'" data-m="1">+1 mois</button><button class="btn btn-soft btn-sm" data-ext="'+esc(s.id)+'" data-m="3">+3</button><button class="btn btn-soft btn-sm" data-ext="'+esc(s.id)+'" data-m="6">+6</button></td>'+
+        '<td>'+s.done+'/'+s.total+' ('+pct+'%)<br><span class="muted">🔥 '+s.streak+' · ⭐ '+s.xp+'</span></td><td>'+esc(s.current||'—')+'</td><td>'+(s.avgScore==null?'—':s.avgScore+' %')+'</td><td><span class="pill '+actCls+'">'+act+'</span></td>'+
+        '<td class="acts"><button class="btn btn-ghost btn-sm" data-copy="'+esc(s.id)+'">Copier accès</button><button class="btn btn-soft btn-sm" data-edit="'+esc(s.id)+'">Modifier</button><button class="btn btn-ghost btn-sm" data-reset="'+esc(s.id)+'">Remettre à zéro</button><button class="btn btn-ghost btn-sm" data-del="'+esc(s.id)+'">Supprimer</button></td></tr>';
+    }).join('')||'<tr><td colspan="11" class="muted">Aucun élève dans cette liste.</td></tr>';
   }
   $('#f-key').onsubmit=async(e)=>{e.preventDefault();KEY=$('#key').value;try{await load();sessionStorage.setItem('hcf_admin',KEY);$('#lock').hidden=true;$('#main').hidden=false}catch(err){msg('#key-err',err.message,1)}};
   $('#f-st').onsubmit=async(e)=>{e.preventDefault();const f=new FormData(e.target);
@@ -116,10 +127,12 @@
     try{const r=await api('admin/students',{body:b});msg('#st-msg','Enregistré : '+r.student.id+(b.password?' — mot de passe : '+b.password+' (à transmettre à l\'élève)':''));e.target.reset();await load()}catch(err){msg('#st-msg',err.message,1)}};
   $('#gen').onclick=()=>{const c='abcdefghjkmnpqrstuvwxyz23456789';let p='';for(let i=0;i<7;i++)p+=c[Math.floor(Math.random()*c.length)];$('[name=password]').value=p};
   $('#rows').onclick=async(e)=>{const b=e.target.closest('button');if(!b)return;
-    if(b.dataset.edit){const s=DATA.find(x=>x.id===b.dataset.edit);const f=$('#f-st');f.id.value=s.id;f.name.value=s.name;f.level.value=s.level;f.expires.value=s.expires||'';f.disabled.checked=s.disabled;f.password.value='';f.scrollIntoView({behavior:'smooth'});msg('#st-msg','Modification de '+s.id+'. Laissez le mot de passe vide pour le garder.');}
+    if(b.dataset.ext){try{const r=await api('admin/extend',{body:{id:b.dataset.ext,months:+b.dataset.m}});msg('#st-msg',b.dataset.ext+' : accès prolongé jusqu\'au '+r.until.slice(0,10)+'.');await load()}catch(err){msg('#st-msg',err.message,1)}return}
+    if(b.dataset.copy){const s=DATA.find(x=>x.id===b.dataset.copy);const t='H-conseil et Formations\nSite : '+location.origin+'/#hiditra\nID : '+s.id+'\nTeny miafina : '+(s.password||'(mbola tsy voafaritra)');try{await navigator.clipboard.writeText(t);b.textContent='Copié ✓';setTimeout(()=>b.textContent='Copier accès',1500)}catch(err){prompt('Copiez :',t)}return}
+    if(b.dataset.edit){const s=DATA.find(x=>x.id===b.dataset.edit);const f=$('#f-st');f.id.value=s.id;f.name.value=s.name;f.level.value=s.level;f.expires.value=s.trial?'':(s.expires||'');f.disabled.checked=s.disabled;f.password.value='';f.scrollIntoView({behavior:'smooth'});msg('#st-msg','Modification de '+s.id+(s.trial?' (en essai : choisir une date « Accès jusqu\'au » le passe en payé)':'')+'. Laissez le mot de passe vide pour le garder.');}
     if(b.dataset.reset&&confirm('Remettre à zéro la progression de '+b.dataset.reset+' ?')){await api('admin/reset',{body:{id:b.dataset.reset}});load()}
     if(b.dataset.del&&confirm('Supprimer définitivement '+b.dataset.del+' et sa progression ?')){await api('admin/students?id='+encodeURIComponent(b.dataset.del),{method:'DELETE'});load()}};
-  $('#filter').oninput=render; $('#reload').onclick=load;
+  $('#filter').oninput=render; $('#kind').onchange=render; $('#reload').onclick=load;
   $('#csv').onclick=()=>{const h=['id','name','level','done','total','current','avgScore','lastDay','expires'];const rows=[h.join(';')].concat(DATA.map(s=>h.map(k=>'"'+String(s[k]==null?'':s[k]).replace(/"/g,'""')+'"').join(';')));const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+rows.join('\n')],{type:'text/csv'}));a.download='eleves.csv';a.click()};
   const vid=()=>$('#v-lv').value+'-'+(+$('#v-k').value)+'-'+(+$('#v-s').value);
   $('#v-load').onclick=async()=>{try{const d=await api('admin/vocab?id='+vid());$('#v-json').value=JSON.stringify(d.words,null,1);msg('#v-msg',d.words.length?d.words.length+' mots chargés.':'Pas encore généré pour cette leçon (il le sera à la première ouverture par un élève), ou écrivez-le vous-même.')}catch(err){msg('#v-msg',err.message,1)}};
