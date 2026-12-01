@@ -32,7 +32,7 @@
     const r = await fetch("/api/" + path, { method: opts.body ? "POST" : "GET", headers: h, body: opts.body ? JSON.stringify(opts.body) : undefined });
     let data = null;
     try { data = await r.json(); } catch (e) { const err = new Error("offline"); err.offline = true; throw err; }
-    if (!r.ok) { const err = new Error(data && data.error || "Nisy olana"); err.status = r.status; throw err; }
+    if (!r.ok) { const err = new Error(data && data.error || "Nisy olana"); err.status = r.status; err.data = data; throw err; }
     return data;
   }
 
@@ -154,8 +154,9 @@
       '<section class="hero"><h1>Mianara alemana, dingana tsirairay, isan\'andro.</h1>' +
       '<p class="lead">Lesona A1 hatramin\'ny B2 amin\'ny teny malagasy, fanazaran-tena, voambolana isan\'andro, ary Prof Hery manaraka anao hatrany.</p>' +
       trip(0.62, { anim: true, from: "Ianao anio", to: "Ny nofinao" }) +
-      '<div class="hero-actions"><button class="btn btn-gold btn-block" data-act="demo">Andramo maimaim-poana</button>' +
-      '<button class="btn btn-main btn-block" data-act="login">Efa mpianatra aho — Hiditra</button></div></section>' +
+      '<div class="hero-actions"><button class="btn btn-gold btn-block" data-act="signup">Hisoratra anarana — andro 1 maimaim-poana</button>' +
+      '<button class="btn btn-main btn-block" data-act="login">Efa manana kaonty aho — Hiditra</button>' +
+      '<p class="muted" style="text-align:center">Te hijery fotsiny aloha ? <button class="link" data-act="demo">Jereo ny Kapitel 1 tsy misy kaonty</button></p></div></section>' +
       '<ol class="how">' +
       "<li><div><b>Mianara voambolana 8</b><span>Karatra mihodina misy teny alemana, malagasy ary frantsay, miaraka amin'ny feo.</span></div></li>" +
       "<li><div><b>Vakio ny lesonan'ny andro</b><span>PDF iray isaky ny Kapitel, voalamina lesona isaky ny lesona.</span></div></li>" +
@@ -171,14 +172,38 @@
     }, 250));
   }
 
-  function loginSheet(err) {
-    sheet('<h2>Hiditra</h2><p class="sub">Ampidiro ny ID sy ny teny miafina nomen\'ny ' + esc(SITE.brand) + ".</p>" +
+  function loginSheet(err, expiredId) {
+    const last = store.get("hcf_last_id", "");
+    sheet('<h2>Hiditra</h2><p class="sub">Ampidiro ny ID sy ny teny miafinao.</p>' +
       (err ? '<div class="err">' + esc(err) + "</div>" : "") +
-      '<form data-form="login"><label class="field"><span>ID-nao</span><input name="id" autocomplete="username" autocapitalize="characters" required></label>' +
+      (expiredId && SITE.whatsapp ? '<button class="btn btn-gold btn-block" style="margin-bottom:16px" data-act="join" data-id="' + esc(expiredId) + '">Hanohy ny fianarana (WhatsApp)</button>' : "") +
+      '<form data-form="login"><label class="field"><span>ID-nao</span><input name="id" autocomplete="username" autocapitalize="characters" value="' + esc(last) + '" required></label>' +
       '<label class="field"><span>Teny miafina</span><input name="pw" type="password" autocomplete="current-password" required></label>' +
       '<button class="btn btn-main btn-block" type="submit">Hiditra</button></form>' +
-      '<p class="muted" style="margin-top:14px">Mbola tsy manana kaonty ? <button class="link" data-act="demo">Andramo maimaim-poana aloha</button></p>');
+      '<p class="muted" style="margin-top:14px">Mbola tsy manana kaonty ? <button class="link" data-act="signup">Hisoratra anarana maimaim-poana</button></p>');
   }
+  function signupSheet(err, keep) {
+    keep = keep || {};
+    let lv = "";
+    LEVELS.forEach((l) => { lv += '<button type="button" class="lv-pick" data-act="pick-lv" data-lv="' + l + '" aria-pressed="' + (keep.level === l) + '"><b>' + l + "</b><small>" + LV_INFO[l] + "</small></button>"; });
+    sheet('<h2>Hisoratra anarana</h2><p class="sub">Maimaim-poana mandritra ny <b>andro iray</b> : lesona rehetra amin\'ny ambaratonga nofidinao, fanazaran-tena, voambolana ary Prof Hery. Tsy mila mailaka na laharana finday.</p>' +
+      (err ? '<div class="err">' + esc(err) + "</div>" : "") +
+      '<form data-form="signup"><label class="field"><span>Ny anaranao</span><input name="name" autocomplete="given-name" maxlength="60" value="' + esc(keep.name || "") + '" required></label>' +
+      '<div class="field"><span>Ambaratonga</span><div class="levels" style="margin:0">' + lv + '</div><input type="hidden" name="level" value="' + esc(keep.level || "") + '"></div>' +
+      '<label class="field"><span>Mamorona teny miafina (litera 4 farafahakeliny)</span><input name="pw" type="password" autocomplete="new-password" minlength="4" maxlength="40" required></label>' +
+      '<label class="field"><span>Avereno ny teny miafina</span><input name="pw2" type="password" autocomplete="new-password" required></label>' +
+      '<button class="btn btn-gold btn-block" type="submit">Hamorona ny kaontiko</button></form>' +
+      '<p class="muted" style="margin-top:12px">Tsy fantatrao ny ambaratonganao ? Safidio ny A1.</p>' +
+      '<p class="muted" style="margin-top:6px">Efa manana kaonty ? <button class="link" data-act="login">Hiditra</button></p>');
+  }
+  function welcomeSheet(st) {
+    const until = st.until ? new Date(st.until) : null;
+    sheet('<h2>Tongasoa, ' + esc(st.name) + ' ! 🎉</h2><p class="sub">Vita ny kaontinao. Ity no <b>ID-nao</b> : soraty na alaivo sary, ilainao izany rehefa hiditra indray ianao.</p>' +
+      '<div style="background:var(--ink);color:var(--gold);border-radius:14px;padding:18px;text-align:center;font-family:var(--display);font-size:32px;font-weight:700;letter-spacing:1px">' + esc(st.id) + "</div>" +
+      '<p style="margin-top:14px">Ambaratonga <b>' + esc(st.level) + "</b>" + (until ? " · Misokatra hatramin'ny <b>" + fmtDT(until) + "</b>" : "") + "</p>" +
+      '<button class="btn btn-main btn-block" style="margin-top:18px" data-act="close">Hanomboka ny lesona voalohany</button>');
+  }
+  const fmtDT = (d) => fmtDate(d) + " " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
   function demoSheet() {
     let html = '<h2>Safidio ny ambaratonga</h2><p class="sub">Misokatra ho anao manontolo ny Kapitel ' + demoK() + " : lesona, fanazaran-tena, voambolana ary Prof Hery.</p><div class=\"levels\">";
     LEVELS.forEach((l) => { html += '<button class="lv-pick" data-act="demo-go" data-lv="' + l + '"><b>' + l + "</b><small>" + LV_INFO[l] + "</small></button>"; });
@@ -191,6 +216,7 @@
     const name = isDemo() ? "Mpanandrana" : S.student.name || S.student.id;
     const tabs = [["today", "🗓️", "Anio"], ["route", "🧭", "Lalana"], ["vocab", "🃏", "Voambolana"], ["prof", "💬", "Prof Hery"]];
     let h = "";
+    if (!isDemo() && S.student.trial && S.student.until) h += '<div class="demo-band"><div class="wrap"><span>Andro fanandramana · hatramin\'ny ' + fmtDT(new Date(S.student.until)) + "</span>" + (SITE.whatsapp ? '<button data-act="join">Hanohy</button>' : "") + "</div></div>";
     if (isDemo()) h += '<div class="demo-band"><div class="wrap"><span>Fanandramana · ' + level() + " · Kapitel " + demoK() + "</span>" + (SITE.whatsapp ? '<button data-act="join">Hisoratra anarana</button>' : '<button data-act="exit">Hivoaka</button>') + "</div></div>";
     h += '<div class="app"><header class="topbar"><div class="wrap"><div class="who"><b>Salama, ' + esc(name) + " !</b><small>Ambaratonga " + level() + " · " + Math.round(st.pct * 100) + "% vita</small></div>" +
       '<span class="chip fire" title="Andro misesy">🔥 ' + (S.p.streak || 0) + '</span><span class="chip" title="Isa">⭐ ' + S.p.xp + "</span></div></header>" +
@@ -369,8 +395,10 @@
       case "close": closeSheet(); break;
       case "login": loginSheet(); break;
       case "demo": demoSheet(); break;
+      case "signup": signupSheet(); break;
+      case "pick-lv": { const f = el.closest("form"); f.querySelectorAll(".lv-pick").forEach((b) => b.setAttribute("aria-pressed", b === el)); f.level.value = el.dataset.lv; break; }
       case "demo-go": startDemo(el.dataset.lv); break;
-      case "join": if (SITE.whatsapp) window.open("https://wa.me/" + SITE.whatsapp + "?text=" + encodeURIComponent("Salama ! Te hisoratra amin'ny fianarana alemana " + (S.p ? level() : "") + " aho."), "_blank"); break;
+      case "join": if (SITE.whatsapp) { const id = el.dataset.id || (S.student && S.student.id) || ""; window.open("https://wa.me/" + SITE.whatsapp + "?text=" + encodeURIComponent("Salama ! Te hanohy / hisoratra amin'ny fianarana alemana " + (S.p ? level() : "") + " aho." + (id ? " ID : " + id : "")), "_blank"); } break;
       case "exit": S.mode = null; S.chat = []; renderLanding(); break;
       case "logout": store.del("hcf_tok"); S.token = null; S.mode = null; S.chat = []; renderLanding(); break;
       case "tab": S.view = el.dataset.v; S.card = 0; S.flip = false; closeSheet(); renderApp(); window.scrollTo(0, 0); break;
@@ -406,9 +434,22 @@
       const btn = f.querySelector("button"); btn.disabled = true; btn.textContent = "Miandry…";
       try {
         const r = await api("login", { body: { id: String(fd.get("id")).trim(), password: fd.get("pw") } });
-        S.token = r.token; store.set("hcf_tok", r.token); enterStudent(r.student, r.progress); closeSheet();
+        S.token = r.token; store.set("hcf_tok", r.token); store.set("hcf_last_id", r.student.id); enterStudent(r.student, r.progress); closeSheet();
       } catch (err) {
-        loginSheet(err.offline ? "Mbola tsy mandeha ny fidirana : tsy mbola napetraka amin'ny Netlify ny site. Andramo ny fanandramana maimaim-poana." : err.status === 401 ? "Diso ny ID na ny teny miafina." : err.message);
+        loginSheet(err.offline ? "Mbola tsy mandeha ny fidirana : tsy mbola napetraka amin'ny Netlify ny site." : err.status === 401 ? "Diso ny ID na ny teny miafina." : err.message, err.data && err.data.expired ? err.data.id : null);
+      }
+    }
+    if (f.dataset.form === "signup") {
+      const keep = { name: String(fd.get("name") || "").trim(), level: fd.get("level") };
+      if (!keep.level) return signupSheet("Safidio ny ambaratonga.", keep);
+      if (fd.get("pw") !== fd.get("pw2")) return signupSheet("Tsy mitovy ny teny miafina roa.", keep);
+      const btn = f.querySelector("button[type=submit]"); btn.disabled = true; btn.textContent = "Miandry…";
+      try {
+        const r = await api("register", { body: { name: keep.name, level: keep.level, password: fd.get("pw") } });
+        S.token = r.token; store.set("hcf_tok", r.token); store.set("hcf_last_id", r.student.id);
+        enterStudent(r.student, r.progress); welcomeSheet(r.student);
+      } catch (err) {
+        signupSheet(err.offline ? "Mbola tsy mandeha ny fisoratana anarana : tsy mbola napetraka amin'ny Netlify ny site." : err.message, keep);
       }
     }
     if (f.dataset.form === "chat") { const q = fd.get("q"); f.reset(); sendChat(String(q || "")); }
@@ -458,11 +499,12 @@
     if (tok) {
       S.token = tok;
       try { const r = await api("me"); enterStudent(r.student, r.progress); return; }
-      catch (e) { if (!e.offline) store.del("hcf_tok"); S.token = null; }
+      catch (e) { if (!e.offline) store.del("hcf_tok"); S.token = null; if (e.status === 401) { renderLanding(); loginSheet("Tapitra ny fidiranao na nivoaka ianao. Midira indray."); return; } }
     }
     renderLanding();
     if (location.hash === "#andramo") demoSheet();
     if (location.hash === "#hiditra") loginSheet();
+    if (location.hash === "#hisoratra") signupSheet();
   }
   boot();
 })();
