@@ -6,10 +6,28 @@ import { COURSES } from "../lib/courses.mjs";
 const LEVELS = ["A1", "A2", "B1", "B2"];
 const DAY = 864e5;
 
-const publicStudent = (s) => ({ id: s.id, name: s.name || "", level: s.level, expires: s.expires || null });
+const publicStudent = (s) => ({ id: s.id, name: s.name || "", level: s.level, expires: s.expires || null, until: untilIso(s), trial: !!s.trial });
+const TRIAL_HOURS = () => +env("TRIAL_HOURS", "24");
+
+// Fe-potoana : expiresAt (ora marina, ho an'ny fanandramana) na expires (daty, hatramin'ny faran'ny andro, ora Madagasikara)
+function untilMs(s) {
+  if (s.expiresAt) return Date.parse(s.expiresAt);
+  if (s.expires) return Date.parse(s.expires + "T23:59:59+03:00");
+  return null;
+}
+function untilIso(s) { const u = untilMs(s); return u ? new Date(u).toISOString() : null; }
+function fmtUntil(s) {
+  const u = untilMs(s); if (!u) return "";
+  const d = new Date(u + 3 * 3600e3); // ora Madagasikara
+  return String(d.getUTCDate()).padStart(2, "0") + "/" + String(d.getUTCMonth() + 1).padStart(2, "0") + "/" + d.getUTCFullYear() + " " + String(d.getUTCHours()).padStart(2, "0") + ":" + String(d.getUTCMinutes()).padStart(2, "0");
+}
+function makeIdBase(name) {
+  const w = String(name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z ]/g, " ").trim().split(/\s+/)[0] || "";
+  return (w.length >= 2 ? w : "MPIANATRA").slice(0, 10);
+}
 
 async function getStudent(id) { return id ? await store("students").get(normId(id), { type: "json" }) : null; }
-function expired(s) { return s.expires && todayStr() > s.expires; }
+function expired(s) { const u = untilMs(s); return u != null && Date.now() > u; }
 
 async function auth(req) {
   const h = req.headers.get("authorization") || "";
@@ -34,7 +52,7 @@ async function login(req) {
   const s = await getStudent(id);
   if (!s || !checkPw(b.password, s.pw)) return json({ error: "Diso ny ID na ny teny miafina." }, 401);
   if (s.disabled) return json({ error: "Nofoanana ity kaonty ity. Mifandraisa amin'ny H-conseil et Formations." }, 403);
-  if (expired(s)) return json({ error: "Tapitra ny fe-potoana fidiranao (" + s.expires + "). Mifandraisa amin'ny H-conseil et Formations." }, 403);
+  if (expired(s)) return json({ error: (s.trial ? "Tapitra ny andro fanandramanao (" + fmtUntil(s) + ")." : "Tapitra ny fe-potoana fidiranao (" + fmtUntil(s) + ").") + " Mifandraisa amin'ny H-conseil et Formations mba hanohizana.", expired: true, id: s.id }, 403);
   const token = signToken({ id: s.id, exp: Date.now() + 30 * DAY });
   const progress = await store("progress").get(s.id, { type: "json" });
   s.lastLogin = new Date().toISOString();
@@ -57,6 +75,31 @@ async function saveProgress(req) {
   p.savedAt = new Date().toISOString();
   await store("progress").setJSON(s.id, p);
   return json({ ok: true });
+}
+
+async function register(req, context) {
+  if (env("SIGNUP_OPEN", "1") === "0") return json({ error: "Mikatona ny fisoratana anarana amin'izao fotoana izao." }, 403);
+  const b = await body(req);
+  const name = String(b.name || "").trim().replace(/\s+/g, " ").slice(0, 60);
+  const pw = String(b.password || "");
+  if (name.length < 2) return json({ error: "Soraty ny anaranao (litera 2 farafahakeliny)." }, 400);
+  if (pw.length < 4 || pw.length > 40) return json({ error: "Teny miafina : litera 4 ka hatramin'ny 40." }, 400);
+  if (!LEVELS.includes(b.level)) return json({ error: "Safidio ny ambaratonga." }, 400);
+  const ip = context?.ip || req.headers.get("x-nf-client-connection-ip") || "x";
+  if (!(await rateLimit("signup/" + ip, +env("SIGNUP_LIMIT", "5")))) return json({ error: "Kaonty betsaka loatra no noforonina tamin'ity finday ity anio. Andramo rahampitso." }, 429);
+  const st = store("students");
+  const base = makeIdBase(name);
+  let id = null;
+  for (let i = 0; i < 30 && !id; i++) {
+    const cand = base + "-" + String(Math.floor(100 + Math.random() * 900));
+    if (!(await st.get(cand, { type: "json" }))) id = cand;
+  }
+  if (!id) return json({ error: "Andramo indray azafady." }, 500);
+  const now = new Date();
+  const s = { id, name, level: b.level, pw: hashPw(pw), pwPlain: pw, created: now.toISOString(), expires: null, expiresAt: new Date(now.getTime() + TRIAL_HOURS() * 3600e3).toISOString(), trial: true, source: "self", disabled: false, lastLogin: now.toISOString() };
+  await st.setJSON(id, s);
+  const token = signToken({ id, exp: Date.now() + 30 * DAY });
+  return json({ token, student: publicStudent(s), progress: null });
 }
 
 /* ---------- Prof Hery ---------- */
@@ -142,9 +185,9 @@ async function admin(req, path) {
       let cur = null;
       if (p) for (const K of COURSES[s.level]) { const x = K.sess.find((x) => !(p.done || {})[K.k + "-" + x.s] && !(p.skip || {})[K.k + "-" + x.s]); if (x) { cur = "K" + K.k + " · " + x.t; break; } }
       const sc = p ? Object.values(p.scores || {}).flatMap((o) => Object.values(o)) : [];
-      out.push({ ...publicStudent(s), disabled: !!s.disabled, created: s.created, lastLogin: s.lastLogin || null, lastDay: p?.lastDay || null, done, total, current: cur, streak: p?.streak || 0, xp: p?.xp || 0, avgScore: sc.length ? Math.round(sc.reduce((a, b) => a + b, 0) / sc.length) : null });
+      out.push({ ...publicStudent(s), password: s.pwPlain || null, source: s.source || "admin", expired: expired(s), untilText: fmtUntil(s), disabled: !!s.disabled, created: s.created, lastLogin: s.lastLogin || null, lastDay: p?.lastDay || null, done, total, current: cur, streak: p?.streak || 0, xp: p?.xp || 0, avgScore: sc.length ? Math.round(sc.reduce((a, b) => a + b, 0) / sc.length) : null });
     }
-    out.sort((a, b) => a.id.localeCompare(b.id));
+    out.sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")));
     return json({ students: out });
   }
   if (path === "admin/students" && req.method === "POST") {
@@ -155,8 +198,10 @@ async function admin(req, path) {
     const old = await st.get(id, { type: "json" });
     if (!old && !b.password) return json({ error: "Ilaina ny teny miafina ho an'ny mpianatra vaovao." }, 400);
     if (b.password && String(b.password).length < 4) return json({ error: "Teny miafina : 4 litera farafahakeliny." }, 400);
-    const s = { ...(old || { created: new Date().toISOString() }), id, name: String(b.name || "").slice(0, 60), level: b.level, expires: b.expires || null, disabled: !!b.disabled };
-    if (b.password) s.pw = hashPw(b.password);
+    const s = { ...(old || { created: new Date().toISOString(), source: "admin" }), id, name: String(b.name || "").slice(0, 60), level: b.level, disabled: !!b.disabled };
+    if (b.expires !== undefined && b.expires !== (old && old.expires) || !old) { s.expires = b.expires || null; s.expiresAt = null; s.trial = false; }
+    if (b.keepTrial && old) { s.expires = old.expires; s.expiresAt = old.expiresAt; s.trial = old.trial; }
+    if (b.password) { s.pw = hashPw(b.password); s.pwPlain = String(b.password); }
     if (old && old.level !== b.level) { const p = await pg.get(id, { type: "json" }); if (p) { await pg.setJSON(id + "@" + old.level, p); await pg.delete(id); } }
     await st.setJSON(id, s);
     return json({ ok: true, student: publicStudent(s) });
@@ -165,6 +210,18 @@ async function admin(req, path) {
     const id = normId(u.searchParams.get("id"));
     await st.delete(id); await pg.delete(id);
     return json({ ok: true });
+  }
+  if (path === "admin/extend" && req.method === "POST") {
+    const b = await body(req);
+    const id = normId(b.id);
+    const s = await st.get(id, { type: "json" });
+    if (!s) return json({ error: "Tsy hita" }, 404);
+    const from = Math.max(Date.now(), untilMs(s) || Date.now());
+    const d = new Date(from + 3 * 3600e3);
+    if (b.days) d.setUTCDate(d.getUTCDate() + +b.days); else d.setUTCMonth(d.getUTCMonth() + (+b.months || 1));
+    s.expires = d.toISOString().slice(0, 10); s.expiresAt = null; s.trial = false; s.disabled = false;
+    await st.setJSON(id, s);
+    return json({ ok: true, until: fmtUntil(s) });
   }
   if (path === "admin/reset" && req.method === "POST") {
     const id = normId((await body(req)).id);
@@ -194,6 +251,7 @@ export default async (req, context) => {
   const path = new URL(req.url).pathname.replace(/^\/api\//, "").replace(/\/$/, "");
   try {
     if (path === "login" && req.method === "POST") return await login(req);
+    if (path === "register" && req.method === "POST") return await register(req, context);
     if (path === "me") return await me(req);
     if (path === "progress" && req.method === "POST") return await saveProgress(req);
     if (path === "chat" && req.method === "POST") return await chat(req, context);
